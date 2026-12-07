@@ -43,9 +43,16 @@ type Config struct {
 	// authenticated endpoint needs it; everything else works without.
 	OIDCIssuer string
 	// AddonKey is the descriptor's service name, which the platform uses as
-	// the app key when it installs the addon.
+	// the app key when it installs the addon. A pass names it as its
+	// audience.
 	AddonKey string
 	Version  string
+	// PortalAPIURL is the in-cluster address of the platform's portal-api,
+	// which publishes the keys a pass is checked against (pass.go).
+	PortalAPIURL string
+	// PlatformURL is the platform's public address, where the addon is told
+	// it: a pass's issuer is checked against it. Without it, it is not.
+	PlatformURL string
 }
 
 func env(k, def string) string {
@@ -60,6 +67,9 @@ func ConfigFromEnv() Config {
 		Port:       env("PORT", "8080"),
 		OIDCIssuer: env("OIDC_ISSUER", ""),
 		AddonKey:   env("ADDON_KEY", "sample"),
+
+		PortalAPIURL: env("PORTAL_API_URL", "http://portal-api"),
+		PlatformURL:  env("PLATFORM_URL", ""),
 	}
 }
 
@@ -70,9 +80,11 @@ type Server struct {
 	cfg      Config
 	verifier *oidc.IDTokenVerifier // nil until the issuer is reachable
 	verifyMu sync.Mutex
+	// pass checks the pass portal-api hands a call for the apps (pass.go).
+	pass *passChecker
 }
 
-func New(cfg Config) *Server { return &Server{cfg: cfg} }
+func New(cfg Config) *Server { return &Server{cfg: cfg, pass: newPassChecker(cfg)} }
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
@@ -98,6 +110,11 @@ func (s *Server) Handler() http.Handler {
 	// portal's proxy wants a signed-in user in front of both.
 	r.Get("/api/hello", s.hello)
 	r.Post("/api/echo", s.requireUser(s.echo))
+
+	// What the addon adds to the apps is read by portal-api, which calls with
+	// a pass of its own, never the person's token: such a route checks the
+	// pass (pass.go), not a bearer of the identity provider.
+	r.Get("/api/apps/hello", s.requirePass(s.appsHello))
 	return r
 }
 

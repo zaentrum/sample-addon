@@ -12,6 +12,7 @@ integration than this one.
 | **CLI capability** | Declares two commands and a check, so `zae sample hello` exists wherever it runs | `internal/api/capability.go` |
 | **Its own API** | One endpoint that asks for no role; one that validates the user's bearer against the instance's issuer. Through the portal's proxy both need a signed-in user | `internal/api/api.go` |
 | **Notices** | The console's **Send Me a Notice** tells the signed-in person something; the bell in the portal's header shows it, and so do the apps | `web/src/Console.tsx` (`sendNotice`) |
+| **The pass** | A read for the apps, `/api/apps/hello`, that takes the pass portal-api signs for a call it makes for what an addon adds to the apps, never a person's token, and checks it | `internal/api/pass.go` |
 
 One document — the capability manifest — declares all of it. The addon holds
 no credentials: an admin adds it in the portal's settings by its in-cluster
@@ -40,6 +41,32 @@ Notices* and *Addon identity*, say how to make one.
 The platform-side contracts are documented canonically under
 **[Extend it](https://github.com/zaentrum/zaentrum/wiki/extending)** in the
 zaentrum docs. This repo shows one honest implementation of each.
+
+## The pass
+
+What an addon adds to the apps — a search group, a section on a title's page,
+a page of its own — is read at the addon by the platform's portal-api, for the
+person who asks. That call carries no token of the person's: it carries a pass
+portal-api signs for that one call, a JSON Web Token, ES256, naming `iss` (the
+platform's public origin, then `/api/portal`), `aud` (the addon's key), `sub`
+(the person's subject, the one a notice is posted to), `role` (`user` or
+`admin`), `iat` and `exp`, 60 seconds apart, and nothing else.
+
+`internal/api/pass.go` checks it, and is what to copy:
+
+1. the signature, ES256 alone, against the JWK Set portal-api answers at
+   `/api/portal/pass/keys` (`PORTAL_API_URL`, by default `http://portal-api`,
+   the platform's Service), read again when a pass names a key the set doesn't
+   hold — after portal-api's key is replaced — at most once in ten seconds;
+2. that `aud` is the addon's own key (`ADDON_KEY`): a pass for another addon
+   is refused;
+3. that `exp` has not passed, give or take five seconds between the clocks;
+4. told the platform's address (`PLATFORM_URL`), that `iss` is it followed by
+   `/api/portal`.
+
+`GET /api/apps/hello` takes a pass and answers whom it names. No contribution
+declares it yet: what an addon adds to the apps is declared in a descriptor of
+version 2, and portal-api serves the apps from it from 19.C4 on.
 
 ## Try it against a running instance
 
@@ -90,7 +117,7 @@ cd web && npm run build && go build .  # bake the console into the binary
 ```
 
 `go test ./...` covers route-reality for the descriptor, the public surface,
-and that the manifest's `ui` section is installable.
+that the manifest's `ui` section is installable, and the pass's check.
 
 ## Honest status
 
@@ -100,6 +127,7 @@ and that the manifest's `ui` section is installable.
 | Install from the portal's settings (app, tile, slot row created by the platform) | ✅ — one action, no identity, removable by key |
 | A notice to the signed-in person, from the console | ✅ — with their own bearer, to them only |
 | A notice to someone else, or later | not here — it takes a service account, which this addon does not hold |
+| The pass checked on a read for the apps | ✅ — `/api/apps/hello`; no contribution declares it yet |
 | Events on the bus | none — this addon emits nothing, and its descriptor says so |
 
 ## License

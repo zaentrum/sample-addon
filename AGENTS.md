@@ -3,8 +3,9 @@
 The reference addon of zaentrum: the smallest addon that uses every seam the platform
 offers, made to be copied. One Go binary serves its capability manifest
 (`/.well-known/zaentrum-capability.json`), which declares a button in chino's `search.empty`
-slot, a console, two CLI commands and a check; its own API, `/api/hello` (no role) and
-`/api/echo` (checks the caller's bearer against `OIDC_ISSUER`); and the console in `web/`, a
+slot, a console, two CLI commands and a check; its own API, `/api/hello` (no role),
+`/api/echo` (checks the caller's bearer against `OIDC_ISSUER`) and `/api/apps/hello` (checks
+the pass portal-api signs for a call for the apps, against portal-api's keys); and the console in `web/`, a
 federated React module the portal mounts in-page from `/embed/`. An admin installs it in the
 portal's settings by its in-cluster address; the portal's proxy and the `zae` CLI call it, and
 its console posts notices to the portal with the signed-in person's own bearer.
@@ -43,6 +44,9 @@ skip nothing: every command the manifest declares is a route with its method; th
 paths answer 200 and `/api/echo` refuses a caller without a bearer with 401; and the
 manifest's `ui` section is installable (a declared console is in the binary, every slot row
 has a key, a slot, a label and a portal-relative link to this addon's console).
+`internal/api/pass_19c5_test.go` checks the pass against a stand-in for portal-api's keys:
+a pass for the sample is taken, one for another addon, one that ended, one of another
+platform or of a key portal-api doesn't publish is refused, and a replaced key is read again.
 
 ## Run it
 
@@ -51,7 +55,10 @@ go run .                    # after the console's build: http://localhost:8080
 (cd web && npm run dev)     # the console alone: http://localhost:5173, /api proxied to :8080
 ```
 
-It reads `PORT` (default 8080), `ADDON_KEY` (default `sample`) and `OIDC_ISSUER`.
+It reads `PORT` (default 8080), `ADDON_KEY` (default `sample`), `OIDC_ISSUER`,
+`PORTAL_API_URL` (default `http://portal-api`, where the keys a pass is checked against are
+read) and `PLATFORM_URL` (the platform's public address; without it a pass's issuer is not
+checked).
 `/healthz`, the manifest, `/api/health/system`, `/api/hello` and `/embed/` need nothing;
 without `OIDC_ISSUER` a bearer sent to `/api/echo` gets 503. Standalone the console has no
 portal around it and no token: **call it** answers, **echo it** gets 401, and **Send Me a
@@ -71,6 +78,9 @@ lists `zae sample hello`.
   portal's host; the install, the slot button, the tile and the notice are tried on a
   platform, by hand.
 - `/api/echo` with a valid bearer: no test meets an issuer.
+- `/api/apps/hello` with a pass of a real portal-api: the tests sign passes as portal-api
+  does. No contribution declares the route yet (the descriptor is of version 1), so no
+  platform calls it.
 - `deploy/` is neither applied nor validated by the workflow.
 - The image is built for one platform on a pull request, not started; the two-platform
   build runs only in `image.yml`, on main and on a release tag.

@@ -5,6 +5,9 @@
 #
 # Things you must supply (see deploy/README.md):
 #   - OIDC_ISSUER for your instance (only the authenticated endpoint needs it)
+#   - PORTAL_API_URL where the platform's portal-api is not the Service
+#     portal-api of this namespace, and PLATFORM_URL, the platform's public
+#     address, so that a pass's issuer is checked too
 #   - hostAliases if your cluster cannot resolve the public hostname from
 #     inside (the platform's own services do the same — check one of them)
 apiVersion: apps/v1
@@ -29,6 +32,10 @@ spec:
           env:
             - { name: ADDON_KEY,   value: "sample" }
             - { name: OIDC_ISSUER, value: "https://media.example.org/auth/realms/zaentrum" }
+            # Where the keys a pass is checked against are read, and the
+            # platform a pass must come from.
+            - { name: PORTAL_API_URL, value: "http://portal-api" }
+            - { name: PLATFORM_URL,   value: "https://media.example.org" }
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 5
