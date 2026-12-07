@@ -32,8 +32,10 @@ import (
 //
 //  1. the signature, ES256 alone, against the JWK Set portal-api publishes at
 //     /api/portal/pass/keys, read from the portal-api of its own platform —
-//     and read again when a pass names a key the set doesn't hold, as after
-//     portal-api's key is replaced;
+//     read again when a pass names a key the set doesn't hold, as after
+//     portal-api's key is replaced, and at the latest five minutes after it
+//     was last read, keeping exactly what that read answered: a key
+//     portal-api no longer publishes is not trusted any longer;
 //  2. that aud is its own key: a pass for another addon is not one for it;
 //  3. that exp has not passed;
 //  4. where it is told its platform's address (PLATFORM_URL), that iss is that
@@ -48,10 +50,20 @@ const passKeysPath = "/api/portal/pass/keys"
 // passLeeway is how far the platform's clock and this addon's may differ.
 const passLeeway = 5 * time.Second
 
-// passRefetch is how soon after reading the keys an unknown key reads them
-// again: a stream of passes with keys nobody holds costs portal-api one read
-// in this long.
+// passRefetch is how soon after asking for the keys they are asked for again,
+// for a key the set doesn't hold or after a read that failed: a stream of
+// passes with keys nobody holds costs portal-api one read in this long.
 const passRefetch = 10 * time.Second
+
+// passKeysAge is how long a read of the keys is trusted: then they are read
+// again, and a key portal-api dropped is dropped here too.
+const passKeysAge = 5 * time.Minute
+
+// passFetchTimeout bounds one read of the keys, whatever the call that asked.
+const passFetchTimeout = 5 * time.Second
+
+// passRefused is all a refused call is told: why is the addon's own.
+const passRefused = "a pass of this platform's portal-api is required"
 
 // Pass is what a pass names that an addon acts on.
 type Pass struct {
@@ -67,9 +79,11 @@ type passChecker struct {
 	client  *http.Client
 	now     func() time.Time
 
-	mu      sync.Mutex
-	keys    jose.JSONWebKeySet
-	fetched time.Time
+	mu   sync.Mutex
+	keys jose.JSONWebKeySet
+	// fetched is when keys were read, and so answered; tried is when they
+	// were last asked for, read or not.
+	fetched, tried time.Time
 }
 
 func newPassChecker(cfg Config) *passChecker {
@@ -87,12 +101,12 @@ func newPassChecker(cfg Config) *passChecker {
 }
 
 var (
-	errNoPass     = errors.New("no pass: a call for the apps carries a pass portal-api signs")
 	errUnknownKey = errors.New("the pass names a key portal-api doesn't publish")
+	errKeysUnread = errors.New("portal-api's keys can't be read, and those read before are too old to trust")
 )
 
 // check checks a pass, and answers what it names.
-func (c *passChecker) check(ctx context.Context, raw string) (Pass, error) {
+func (c *passChecker) check(raw string) (Pass, error) {
 	tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil {
 		return Pass{}, fmt.Errorf("no pass: %w", err)
@@ -100,7 +114,7 @@ func (c *passChecker) check(ctx context.Context, raw string) (Pass, error) {
 	if len(tok.Headers) != 1 || tok.Headers[0].KeyID == "" {
 		return Pass{}, errors.New("a pass names the key it is signed with")
 	}
-	key, err := c.key(ctx, tok.Headers[0].KeyID)
+	key, err := c.key(tok.Headers[0].KeyID)
 	if err != nil {
 		return Pass{}, err
 	}
@@ -124,31 +138,44 @@ func (c *passChecker) check(ctx context.Context, raw string) (Pass, error) {
 	return p, nil
 }
 
-// key is the public key kid names: from the set as last read, else from the
-// set read again, at most once in passRefetch.
-func (c *passChecker) key(ctx context.Context, kid string) (jose.JSONWebKey, error) {
+// key is the public key kid names, from the set as last read where that read
+// is younger than passKeysAge; else the set is read again — once in
+// passRefetch at the most — and exactly what that read answers is kept. A
+// read that fails is no read: a set too old to trust is not trusted for it.
+func (c *passChecker) key(kid string) (jose.JSONWebKey, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if k := c.keys.Key(kid); len(k) > 0 {
-		return k[0], nil
+	now := c.now()
+	fresh := !c.fetched.IsZero() && now.Sub(c.fetched) < passKeysAge
+	if fresh {
+		if k := c.keys.Key(kid); len(k) > 0 {
+			return k[0], nil
+		}
 	}
-	if !c.fetched.IsZero() && c.now().Sub(c.fetched) < passRefetch {
-		return jose.JSONWebKey{}, errUnknownKey
+	refused := errKeysUnread
+	if fresh {
+		refused = errUnknownKey
 	}
-	keys, err := c.fetch(ctx)
-	c.fetched = c.now()
+	if !c.tried.IsZero() && now.Sub(c.tried) < passRefetch {
+		return jose.JSONWebKey{}, refused
+	}
+	c.tried = now
+	keys, err := c.fetch()
 	if err != nil {
-		return jose.JSONWebKey{}, fmt.Errorf("portal-api's keys can't be read: %w", err)
+		return jose.JSONWebKey{}, refused
 	}
-	c.keys = keys
+	c.keys, c.fetched = keys, now
 	if k := c.keys.Key(kid); len(k) > 0 {
 		return k[0], nil
 	}
 	return jose.JSONWebKey{}, errUnknownKey
 }
 
-// fetch reads the keys from portal-api, and keeps the public ES256 ones.
-func (c *passChecker) fetch(ctx context.Context) (jose.JSONWebKeySet, error) {
+// fetch reads the keys from portal-api, within passFetchTimeout and apart
+// from the call that asked, and keeps the public ES256 ones.
+func (c *passChecker) fetch() (jose.JSONWebKeySet, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), passFetchTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.keysURL, nil)
 	if err != nil {
 		return jose.JSONWebKeySet{}, err
@@ -183,13 +210,13 @@ func (s *Server) requirePass(next http.HandlerFunc) http.HandlerFunc {
 		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || raw == "" {
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, errNoPass.Error(), http.StatusUnauthorized)
+			http.Error(w, passRefused, http.StatusUnauthorized)
 			return
 		}
-		p, err := s.pass.check(r.Context(), raw)
+		p, err := s.pass.check(raw)
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "the pass is refused: "+err.Error(), http.StatusUnauthorized)
+			http.Error(w, passRefused, http.StatusUnauthorized)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), passKey{}, p)))

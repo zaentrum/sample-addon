@@ -46,7 +46,9 @@ manifest's `ui` section is installable (a declared console is in the binary, eve
 has a key, a slot, a label and a portal-relative link to this addon's console).
 `internal/api/pass_19c5_test.go` checks the pass against a stand-in for portal-api's keys:
 a pass for the sample is taken, one for another addon, one that ended, one of another
-platform or of a key portal-api doesn't publish is refused, and a replaced key is read again.
+platform or of a key portal-api doesn't publish is refused, a replaced key is read again, a
+key portal-api dropped is trusted no longer than five minutes, and a set that could not be
+read is no set.
 
 ## Run it
 

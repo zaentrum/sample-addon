@@ -57,12 +57,19 @@ platform's public origin, then `/api/portal`), `aud` (the addon's key), `sub`
 1. the signature, ES256 alone, against the JWK Set portal-api answers at
    `/api/portal/pass/keys` (`PORTAL_API_URL`, by default `http://portal-api`,
    the platform's Service), read again when a pass names a key the set doesn't
-   hold — after portal-api's key is replaced — at most once in ten seconds;
+   hold — after portal-api's key is replaced — at most once in ten seconds,
+   and at the latest five minutes after it was read; exactly what the latest
+   read answers is kept, so a key portal-api dropped is not trusted, and a
+   read that fails is no read;
 2. that `aud` is the addon's own key (`ADDON_KEY`): a pass for another addon
    is refused;
 3. that `exp` has not passed, give or take five seconds between the clocks;
 4. told the platform's address (`PLATFORM_URL`), that `iss` is it followed by
    `/api/portal`.
+
+A refused call is answered `401` with one fixed sentence; why is the addon's
+own. A pass's `admin` is the platform's admin role, which a person may hold
+in any app they sign in to: decide in your own API what it may do there.
 
 `GET /api/apps/hello` takes a pass and answers whom it names. No contribution
 declares it yet: what an addon adds to the apps is declared in a descriptor of

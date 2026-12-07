@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,11 +21,13 @@ import (
 )
 
 // portal is a stand-in for the platform's portal-api: it publishes the keys
-// it signs passes with, and counts how often they are read.
+// it signs passes with, and counts how often they are read; down, it answers
+// 503.
 type portal struct {
 	mu    sync.Mutex
 	keys  []*ecdsa.PrivateKey
 	reads int
+	down  bool
 	srv   *httptest.Server
 }
 
@@ -38,6 +42,10 @@ func newPortal(t *testing.T) *portal {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.reads++
+		if p.down {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
 		var set jose.JSONWebKeySet
 		for _, k := range p.keys {
 			set.Keys = append(set.Keys, jose.JSONWebKey{Key: &k.PublicKey, KeyID: kid(k), Algorithm: "ES256", Use: "sig"})
@@ -211,5 +219,114 @@ func TestRC19C5TheSampleReadsTheKeysAgainForANewKey(t *testing.T) {
 	_ = call(t, h, passOf(t, stranger, kid(stranger), jose.ES256, claimsAt(now, nil)))
 	if p.readCount() != 3 {
 		t.Errorf("after ten seconds the set is read again: %d", p.readCount())
+	}
+}
+
+// publish makes the set exactly keys.
+func (p *portal) publish(keys ...*ecdsa.PrivateKey) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keys = keys
+}
+
+func (p *portal) setDown(down bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down = down
+}
+
+// 19.C5, after the security review: a key portal-api no longer publishes is
+// not trusted for longer than five minutes — the set is read again then, and
+// exactly what that read answers is kept — and at once where a pass names a
+// key the set doesn't hold. The reviewer's case: K1 is dropped, K2 is
+// published alone, and an admin's pass is forged with K1.
+func TestRC19C5TheSampleTrustsNoKeyPortalAPIDropped(t *testing.T) {
+	p := newPortal(t)
+	s := New(Config{AddonKey: "sample", PortalAPIURL: p.srv.URL})
+	now := time.Unix(1_800_000_000, 0)
+	s.pass.now = func() time.Time { return now }
+	h := s.Handler()
+	k1 := p.keys[0]
+	forged := func() string {
+		return passOf(t, k1, kid(k1), jose.ES256, claimsAt(now, map[string]any{"role": "admin", "sub": "someone-else"}))
+	}
+	if rec := call(t, h, passOf(t, k1, kid(k1), jose.ES256, claimsAt(now, nil))); rec.Code != http.StatusOK {
+		t.Fatalf("K1 published: %d", rec.Code)
+	}
+	k2, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	p.publish(k2)
+
+	// Without a pass of K2, the set read with K1 holds until it is five
+	// minutes old, and not after.
+	now = now.Add(4*time.Minute + 59*time.Second)
+	if rec := call(t, h, forged()); rec.Code != http.StatusOK {
+		t.Errorf("within five minutes of the read: %d", rec.Code)
+	}
+	now = now.Add(2 * time.Second)
+	if rec := call(t, h, forged()); rec.Code != http.StatusUnauthorized {
+		t.Errorf("K1 dropped, five minutes on: %d", rec.Code)
+	}
+
+	// A pass of a key the set doesn't hold reads it again at once, and what
+	// that read answers is all that is trusted.
+	p2 := newPortal(t)
+	s2 := New(Config{AddonKey: "sample", PortalAPIURL: p2.srv.URL})
+	now2 := time.Unix(1_800_000_000, 0)
+	s2.pass.now = func() time.Time { return now2 }
+	h2 := s2.Handler()
+	k1 = p2.keys[0]
+	_ = call(t, h2, passOf(t, k1, kid(k1), jose.ES256, claimsAt(now2, nil)))
+	p2.publish(k2)
+	now2 = now2.Add(time.Minute)
+	if rec := call(t, h2, passOf(t, k2, kid(k2), jose.ES256, claimsAt(now2, nil))); rec.Code != http.StatusOK {
+		t.Fatalf("K2: %d", rec.Code)
+	}
+	if rec := call(t, h2, passOf(t, k1, kid(k1), jose.ES256, claimsAt(now2, map[string]any{"role": "admin"}))); rec.Code != http.StatusUnauthorized {
+		t.Errorf("K1 after a read that answered K2 alone: %d", rec.Code)
+	}
+}
+
+// 19.C5, after the security review: a read of the keys that fails is no read.
+// A set too old to trust is not trusted for it, and the keys are asked for
+// again ten seconds on; the read is made apart from the call that asked — a
+// call that went away doesn't stop it — and a refused call is told one fixed
+// sentence, never why.
+func TestRC19C5TheSampleTrustsNoSetItCouldNotRead(t *testing.T) {
+	p := newPortal(t)
+	s := New(Config{AddonKey: "sample", PortalAPIURL: p.srv.URL})
+	now := time.Unix(1_800_000_000, 0)
+	s.pass.now = func() time.Time { return now }
+	h := s.Handler()
+	k := p.keys[0]
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/apps/hello", nil).WithContext(gone)
+	req.Header.Set("Authorization", "Bearer "+passOf(t, k, kid(k), jose.ES256, claimsAt(now, nil)))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a call that went away still has the keys read: %d %s", rec.Code, rec.Body)
+	}
+
+	p.setDown(true)
+	now = now.Add(6 * time.Minute)
+	for i := 0; i < 3; i++ {
+		rec := call(t, h, passOf(t, k, kid(k), jose.ES256, claimsAt(now, nil)))
+		if rec.Code != http.StatusUnauthorized || strings.TrimSpace(rec.Body.String()) != passRefused {
+			t.Errorf("portal-api down, the set six minutes old: %d %q", rec.Code, rec.Body)
+		}
+	}
+	if p.readCount() != 2 {
+		t.Errorf("the keys were asked for %d times: once more, then not within ten seconds", p.readCount())
+	}
+	p.setDown(false)
+	now = now.Add(11 * time.Second)
+	if rec := call(t, h, passOf(t, k, kid(k), jose.ES256, claimsAt(now, nil))); rec.Code != http.StatusOK {
+		t.Errorf("portal-api back, ten seconds on: %d", rec.Code)
+	}
+	for _, bearer := range []string{"", "not-a-token", passOf(t, k, kid(k), jose.ES256, claimsAt(now, map[string]any{"aud": "requests"}))} {
+		if rec := call(t, h, bearer); strings.TrimSpace(rec.Body.String()) != passRefused {
+			t.Errorf("a refusal says %q", rec.Body)
+		}
 	}
 }
