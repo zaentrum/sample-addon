@@ -38,7 +38,7 @@ func TestCapabilityCommandsAreRealRoutes(t *testing.T) {
 func TestPublicSurface(t *testing.T) {
 	s := New(Config{AddonKey: "sample", Version: "test"})
 	h := s.Handler()
-	for _, p := range []string{"/healthz", "/.well-known/zaentrum-capability.json", "/api/health/system", "/api/hello"} {
+	for _, p := range []string{"/healthz", "/.well-known/zaentrum-capability.json", "/.well-known/zaentrum-capability-v2.json", "/api/health/system", "/api/hello"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
 		if rec.Code != 200 {

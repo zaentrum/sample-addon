@@ -8,6 +8,8 @@ import "net/http"
 // and `zae sample hello` exists on that instance; remove it and it is gone.
 //
 // Contract: capability schema v1 — see the platform docs, "The CLI contract".
+// The descriptor of version 2 is served beside it, at its own path: the same
+// document, and what the addon adds to the apps (capabilityDocV2).
 // Two self-imposed rules a real addon should copy:
 //   - every command here must be a REAL route: capability_test.go walks the
 //     router and fails the build on drift;
@@ -57,13 +59,24 @@ type capSlot struct {
 }
 
 type capability struct {
-	Service  string       `json:"service"`
-	Kind     string       `json:"kind"`
-	Version  string       `json:"version,omitempty"`
-	Commands []capCommand `json:"commands"`
-	Checks   []capCheck   `json:"checks"`
-	Topics   []string     `json:"topics"`
-	UI       *capUI       `json:"ui,omitempty"`
+	// CapabilityVersion is 2 in the descriptor of version 2, and left out of
+	// the one of version 1, which names none.
+	CapabilityVersion int          `json:"capabilityVersion,omitempty"`
+	Service           string       `json:"service"`
+	Kind              string       `json:"kind"`
+	Version           string       `json:"version,omitempty"`
+	Commands          []capCommand `json:"commands"`
+	Checks            []capCheck   `json:"checks"`
+	Topics            []string     `json:"topics"`
+	UI                *capUI       `json:"ui,omitempty"`
+	// Extends is what the addon adds to the platform's products, by
+	// product: a descriptor of version 2 alone declares it
+	// (contributions.go).
+	Extends *capExtends `json:"extends,omitempty"`
+}
+
+type capExtends struct {
+	Chino *appsSection `json:"chino,omitempty"`
 }
 
 func (s *Server) capabilityDoc() capability {
@@ -106,6 +119,22 @@ func (s *Server) capabilityDoc() capability {
 	}
 }
 
+// capabilityDocV2 is the descriptor of version 2: the one of version 1, and
+// what the addon adds to the apps. A platform from the first release after
+// v0.6.5 reads it at its own path first; an older one never reads it, and
+// reads the one of version 1 beside it, which is served as it always was.
+// Its commands are version 1's, which version 2 takes as they are.
+func (s *Server) capabilityDocV2() capability {
+	d := s.capabilityDoc()
+	d.CapabilityVersion = 2
+	d.Extends = &capExtends{Chino: appsSectionDoc()}
+	return d
+}
+
 func (s *Server) capability(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.capabilityDoc())
+}
+
+func (s *Server) capabilityV2(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.capabilityDocV2())
 }

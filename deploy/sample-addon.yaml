@@ -16,7 +16,11 @@ metadata:
   name: sample-addon
   labels: { app: sample-addon }
 spec:
+  # One replica, and never two: what a person keeps on the addon's pages is
+  # held in its memory, so a rollout stops the old pod before it starts the
+  # new one.
   replicas: 1
+  strategy: { type: Recreate }
   selector:
     matchLabels: { app: sample-addon }
   template:

@@ -3,9 +3,13 @@
 The reference addon of zaentrum: the smallest addon that uses every seam the platform
 offers, made to be copied. One Go binary serves its capability manifest
 (`/.well-known/zaentrum-capability.json`), which declares a button in chino's `search.empty`
-slot, a console, two CLI commands and a check; its own API, `/api/hello` (no role),
-`/api/echo` (checks the caller's bearer against `OIDC_ISSUER`) and `/api/apps/hello` (checks
-the pass portal-api signs for a call for the apps, against portal-api's keys); and the console in `web/`, a
+slot, a console, two CLI commands and a check, and beside it the manifest of version 2
+(`/.well-known/zaentrum-capability-v2.json`), the same and what it adds to the apps
+(`extends.chino`: a group in search, two sections on a title's page, two pages and a page for
+one thing); its own API, `/api/hello` (no role), `/api/echo` (checks the caller's bearer
+against `OIDC_ISSUER`) and the routes under `/api/apps/` its contributions read and act on, its
+posters and `/api/apps/hello` (each checks the pass portal-api signs for a call for the apps,
+against portal-api's keys); and the console in `web/`, a
 federated React module the portal mounts in-page from `/embed/`. An admin installs it in the
 portal's settings by its in-cluster address; the portal's proxy and the `zae` CLI call it, and
 its console posts notices to the portal with the signed-in person's own bearer.
@@ -49,6 +53,17 @@ a pass for the sample is taken, one for another addon, one that ended, one of an
 platform or of a key portal-api doesn't publish is refused, a replaced key is read again, a
 key portal-api dropped is trusted no longer than five minutes, and a set that could not be
 read is no set.
+`internal/api/contributions_9_test.go` checks what the addon adds to the apps: the manifest
+of version 2 is served beside the one of version 1, which names no version and no `extends`;
+the section has every slot and template of schema 1, within its limits, each declared text
+as it is written; every call it declares — each read, a row's read, each action and a
+picture — is a route under `/api/apps/` that refuses a call without a pass of the sample's
+and answers one with it; every read answers what its template names, and every picture is a
+PNG two wide and three high; what a person keeps is theirs alone; a title's page is
+recognised by its kind and TMDB id; the catalog's id a page hands over lapses an hour after
+the page's last read; a read keeps nothing for anyone, and past the most people kept the one
+seen longest ago is forgotten; and a page's icon is a name of the portal's palette, copied
+into the test from zaentrum-portal's `src/lib/icons.tsx`.
 
 ## Run it
 
@@ -61,8 +76,10 @@ It reads `PORT` (default 8080), `ADDON_KEY` (default `sample`), `OIDC_ISSUER`,
 `PORTAL_API_URL` (default `http://portal-api`, where the keys a pass is checked against are
 read) and `PLATFORM_URL` (the platform's public address; without it a pass's issuer is not
 checked).
-`/healthz`, the manifest, `/api/health/system`, `/api/hello` and `/embed/` need nothing;
-without `OIDC_ISSUER` a bearer sent to `/api/echo` gets 503. Standalone the console has no
+`/healthz`, both manifests, `/api/health/system`, `/api/hello` and `/embed/` need nothing;
+without `OIDC_ISSUER` a bearer sent to `/api/echo` gets 503; everything under `/api/apps/`
+answers 401 without a pass portal-api signed. What a person kept is held in memory, by the
+pass's subject, and a restart forgets it. Standalone the console has no
 portal around it and no token: **call it** answers, **echo it** gets 401, and **Send Me a
 Notice** says it works only inside the portal.
 
@@ -80,9 +97,10 @@ lists `zae sample hello`.
   portal's host; the install, the slot button, the tile and the notice are tried on a
   platform, by hand.
 - `/api/echo` with a valid bearer: no test meets an issuer.
-- `/api/apps/hello` with a pass of a real portal-api: the tests sign passes as portal-api
-  does. No contribution declares the route yet (the descriptor is of version 1), so no
-  platform calls it.
+- The routes under `/api/apps/` with a pass of a real portal-api: the tests sign passes as
+  portal-api does. No test here holds the section to portal-api's own rules or maps the answers
+  with its code; that was done once, by hand, for the pull request that added the section,
+  and is done again by hand when the section changes. No app draws a contribution yet.
 - `deploy/` is neither applied nor validated by the workflow.
 - The image is built for one platform on a pull request, not started; the two-platform
   build runs only in `image.yml`, on main and on a release tag.

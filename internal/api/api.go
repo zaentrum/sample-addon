@@ -1,4 +1,4 @@
-// Package api is the addon's HTTP surface. Three kinds of route, and the
+// Package api is the addon's HTTP surface. Four kinds of route, and the
 // distinction is the lesson:
 //
 //   - public metadata the platform reads without credentials (/healthz, the
@@ -7,7 +7,9 @@
 //   - the addon's own API, reached through the same proxy with the user's
 //     bearer forwarded — which the addon validates itself against the
 //     instance's issuer. The portal forwards tokens; it does not vouch for
-//     them.
+//     them;
+//   - what the addon adds to the apps, under /api/apps, which portal-api
+//     reads for one person with a pass of its own (apps.go, pass.go).
 //
 // There is no registration code anywhere in this addon. What it contributes
 // to the UI is DECLARED in the capability descriptor (capability.go); the
@@ -82,9 +84,14 @@ type Server struct {
 	verifyMu sync.Mutex
 	// pass checks the pass portal-api hands a call for the apps (pass.go).
 	pass *passChecker
+	// people is what the addon keeps for each person a pass names (apps.go).
+	people *people
 }
 
-func New(cfg Config) *Server { return &Server{cfg: cfg, pass: newPassChecker(cfg)} }
+func New(cfg Config) *Server {
+	drawPosters()
+	return &Server{cfg: cfg, pass: newPassChecker(cfg), people: newPeople()}
+}
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
@@ -96,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	// broke.
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	r.Get("/.well-known/zaentrum-capability.json", s.capability)
+	r.Get("/.well-known/zaentrum-capability-v2.json", s.capabilityV2)
 	r.Get("/api/health/system", s.systemHealth)
 
 	// The console, served from the binary. The portal fetches
@@ -112,9 +120,10 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/api/echo", s.requireUser(s.echo))
 
 	// What the addon adds to the apps is read by portal-api, which calls with
-	// a pass of its own, never the person's token: such a route checks the
-	// pass (pass.go), not a bearer of the identity provider.
-	r.Get("/api/apps/hello", s.requirePass(s.appsHello))
+	// a pass of its own, never the person's token: every route under
+	// /api/apps checks the pass (pass.go), not a bearer of the identity
+	// provider (apps.go).
+	r.Route("/api/apps", s.appsRoutes)
 	return r
 }
 

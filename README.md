@@ -12,9 +12,13 @@ integration than this one.
 | **CLI capability** | Declares two commands and a check, so `zae sample hello` exists wherever it runs | `internal/api/capability.go` |
 | **Its own API** | One endpoint that asks for no role; one that validates the user's bearer against the instance's issuer. Through the portal's proxy both need a signed-in user | `internal/api/api.go` |
 | **Notices** | The console's **Send Me a Notice** tells the signed-in person something; the bell in the portal's header shows it, and so do the apps | `web/src/Console.tsx` (`sendNotice`) |
-| **The pass** | A read for the apps, `/api/apps/hello`, that takes the pass portal-api signs for a call it makes for what an addon adds to the apps, never a person's token, and checks it | `internal/api/pass.go` |
+| **The pass** | Every route under `/api/apps/` takes the pass portal-api signs for a call it makes for what an addon adds to the apps, never a person's token, and checks it | `internal/api/pass.go` |
+| **What it adds to the apps** | A group in search, two sections on a title's page, a page with rows, a page with a list and a page for one thing with actions: one of every slot and template, declared in the descriptor of version 2 | `internal/api/contributions.go`, `internal/api/apps.go` |
 
-One document — the capability manifest — declares all of it. The addon holds
+One document — the capability manifest — declares all of it, in two versions
+side by side: `/.well-known/zaentrum-capability.json` (version 1) and
+`/.well-known/zaentrum-capability-v2.json` (version 2, the same and what it
+adds to the apps). The addon holds
 no credentials: an admin adds it in the portal's settings by its in-cluster
 address, and the platform pulls the manifest and creates what it declares. Its
 one write to the platform is a notice its console posts with the signed-in
@@ -71,9 +75,69 @@ A refused call is answered `401` with one fixed sentence; why is the addon's
 own. A pass's `admin` is the platform's admin role, which a person may hold
 in any app they sign in to: decide in your own API what it may do there.
 
-`GET /api/apps/hello` takes a pass and answers whom it names. No contribution
-declares it yet: what an addon adds to the apps is declared in a descriptor of
-version 2, and portal-api serves the apps from it from 19.C4 on.
+Every route under `/api/apps/` takes a pass and nothing else: the reads and
+actions the contributions below name, the pictures, and `GET /api/apps/hello`,
+which answers whom the pass names. `pass` is checked by one middleware on the
+whole group (`appsRoutes` in `internal/api/apps.go`), so a route added there
+can't forget it.
+
+## What it adds to the apps
+
+The descriptor of version 2 declares `extends.chino`, schema 1
+(`internal/api/contributions.go`): one contribution to every slot and in
+every template the apps draw, so that an app's renderer is tried against
+each, and an addon's author sees each written out. The apps put the addon's
+name, as the portal has it for its app, before each title: *Sample addon ·
+open titles*.
+
+| Key | Slot | Template | Reads | What it shows |
+|---|---|---|---|---|
+| `find` | `search.group` | `cards` | `GET /api/apps/search?q=` | **open titles**: the titles whose name holds the words typed; a badge where the person kept one |
+| `about` | `title.section` | `facts` | `GET /api/apps/library/{kind}/{tmdb}?id=` | **about this open title**: its year, its kind, a series' episodes, and when the person kept it; nothing, so no section, for a title it doesn't know |
+| `more` | `title.section` | `cards` | `GET /api/apps/library/{kind}/{tmdb}/more` | **more open titles**: the others |
+| `discover` | `page` (icon `globe`) | `rows` | `GET /api/apps/discover`, and for its second row `GET /api/apps/discover/series` | **discover**: *short films* from the page's own read, *a series* from a read of its own, its badge *6 episodes* |
+| `kept` | `page` (icon `list-video`) | `list` | `GET /api/apps/kept` | **kept**: what the person kept, latest first, each row with a status, a time and **let go** in its menu; its empty sentence where there is none |
+| `title` | `detail` | `detail` | `GET /api/apps/titles/{kind}/{id}` | a page for one title: its poster, facts, text and status; **keep**, or **let go**, which asks first and is a danger button; then *more open titles* and, where there are any, *also kept* |
+
+The actions are POSTs: **keep**, `POST /api/apps/kept` with `{"id": 3}`, and
+**let go**, `POST /api/apps/kept/{id}/remove`. Each answers the title, whose
+name its toast says: *Kept Sintel*.
+
+- **The titles** are the reference demo's open titles: Big Buck Bunny,
+  Elephants Dream, Sintel, Tears of Steel, Agent 327: Operation Barbershop,
+  HERO and Spring, the Blender open movies, under Creative Commons, and the
+  open series Pioneer One. The sentence about each is the sample's own.
+- **On a title's page** the sample recognises a library title by its kind and
+  its TMDB id, which the page hands over (`title.kind`, `title.tmdb`); a
+  title it doesn't know gets an empty answer, and the app leaves the section
+  out. The page hands over the catalog's id too (`title.id`): the sample
+  keeps it for that person, for an hour from the page's last read, and
+  meanwhile a card of that title opens the app's own title page for them
+  (`open.item`), where any other card opens the sample's page for it
+  (`open.else`). A catalog that is reset gives its titles new ids, which the
+  sample can't see, so the hour bounds how long a card can lead to an id
+  that is gone.
+- **What a person did** — what they kept and the catalog's ids their title
+  pages handed over — is kept in memory, by the subject the pass names, for
+  that person alone, and a restart forgets it. One replica runs
+  ([deploy/](deploy/)).
+- **The pictures** are posters the addon draws itself
+  (`internal/api/pictures.go`), under `pictures`, `/api/apps/pictures/`:
+  PNGs two wide and three high, of a sky, a sun and hills in each title's
+  colours. They are the addon's own work, under its licence, MPL-2.0. The
+  app fetches them from portal-api, which fetches them here with a pass.
+- **The pages' icons** are names of the portal's palette that are lucide
+  names too, `globe` and `list-video`: any other name shows the puzzle
+  (chapter 19, 19.3.1).
+- **Two sections on a title's page** take two of the three places an app
+  shows there, across all addons, those of the addons installed first. Where
+  another addon needs a place, an admin switches one of the sample's off.
+- **Nothing is for admins only**, so a viewer's account, such as the one the
+  stores' reviewers use, sees every contribution.
+
+A platform before version 2 never reads the descriptor of version 2: it
+reads the one of version 1 beside it, which declares nothing for the apps,
+and installs the addon as before.
 
 ## Try it against a running instance
 
@@ -102,7 +166,15 @@ paths the proxy serves without one.
   React and react-dom are shared with the shell at `^18.3.0`.
 - **`internal/api/capability.go`** — declare only real routes;
   `capability_test.go` walks the router and fails the build on drift. Keep
-  that test. Ten curated commands beat eighty generated ones.
+  that test. Ten curated commands beat eighty generated ones. Serve version 1
+  beside version 2 for as long as older platforms run your addon.
+- **`internal/api/contributions.go`** — what your addon adds to the apps, as
+  data. `show` maps your own API's answer onto a template: answer in your own
+  words and let the descriptor say how they are shown. A declared text is
+  held to its field's limit as it is written, placeholders and all: where
+  the words are longer, as *6 episodes* in a badge of 12, the answer carries
+  them. `contributions_9_test.go` calls every read with a pass and checks
+  each answers what its template names.
 - **`ui` in the manifest** — the app's title and icon, whether it has a
   console, and its slot rows. Slot URLs are portal-relative; the platform
   absolutises them on install. `capability_test.go` checks the section is
@@ -124,7 +196,10 @@ cd web && npm run build && go build .  # bake the console into the binary
 ```
 
 `go test ./...` covers route-reality for the descriptor, the public surface,
-that the manifest's `ui` section is installable, and the pass's check.
+that the manifest's `ui` section is installable, the pass's check, and what
+the addon adds to the apps: every call it declares takes the pass, every read
+answers what its template names, and the section has every slot and template
+within the limits of schema 1.
 
 ## Honest status
 
@@ -134,7 +209,8 @@ that the manifest's `ui` section is installable, and the pass's check.
 | Install from the portal's settings (app, tile, slot row created by the platform) | ✅ — one action, no identity, removable by key |
 | A notice to the signed-in person, from the console | ✅ — with their own bearer, to them only |
 | A notice to someone else, or later | not here — it takes a service account, which this addon does not hold |
-| The pass checked on a read for the apps | ✅ — `/api/apps/hello`; no contribution declares it yet |
+| The pass checked on a read for the apps | ✅ — on every route under `/api/apps/` |
+| What it adds to the apps: a group in search, two sections on a title's page, two pages and a page for one thing | ✅ declared and served — portal-api reads it from the first release after `v0.6.5`; no app draws it yet |
 | Events on the bus | none — this addon emits nothing, and its descriptor says so |
 
 ## License
