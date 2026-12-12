@@ -6,7 +6,7 @@ offers, made to be copied. One Go binary serves its capability manifest
 slot, a console, two CLI commands and a check, and beside it the manifest of version 2
 (`/.well-known/zaentrum-capability-v2.json`), the same and what it adds to the apps
 (`extends.chino`: a group in search, two sections on a title's page, two pages and a page for
-one thing); its own API, `/api/hello` (no role), `/api/echo` (checks the caller's bearer
+one thing, the row and the page with a progress); its own API, `/api/hello` (no role), `/api/echo` (checks the caller's bearer
 against `OIDC_ISSUER`) and the routes under `/api/apps/` its contributions read and act on, its
 posters and `/api/apps/hello` (each checks the pass portal-api signs for a call for the apps,
 against portal-api's keys); and the console in `web/`, a
@@ -64,6 +64,12 @@ recognised by its kind and TMDB id; the catalog's id a page hands over lapses an
 the page's last read; a read keeps nothing for anyone, and past the most people kept the one
 seen longest ago is forgotten; and a page's icon is a name of the portal's palette, copied
 into the test from zaentrum-portal's `src/lib/icons.tsx`.
+`internal/api/progress_19c21_test.go` checks the progress (19.C21): the descriptor declares one
+on the list's row and on the page for one thing and nowhere else, naming every value a progress
+has, its states active, waiting and failed, and a word for each step in the status; each title
+kept plays its state at the times the test sets on the sample's clock — a share known that
+ends, a share not known, stalled, failed, a show partly there, nothing on its way — the same on
+its row and its page, and kept again from the start.
 
 ## Run it
 

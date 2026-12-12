@@ -96,8 +96,8 @@ open titles*.
 | `about` | `title.section` | `facts` | `GET /api/apps/library/{kind}/{tmdb}?id=` | **about this open title**: its year, its kind, a series' episodes, and when the person kept it; nothing, so no section, for a title it doesn't know |
 | `more` | `title.section` | `cards` | `GET /api/apps/library/{kind}/{tmdb}/more` | **more open titles**: the others |
 | `discover` | `page` (icon `globe`) | `rows` | `GET /api/apps/discover`, and for its second row `GET /api/apps/discover/series` | **discover**: *short films* from the page's own read, *a series* from a read of its own, its badge *6 episodes* |
-| `kept` | `page` (icon `list-video`) | `list` | `GET /api/apps/kept` | **kept**: what the person kept, latest first, each row with a status, a time and **let go** in its menu; its empty sentence where there is none |
-| `title` | `detail` | `detail` | `GET /api/apps/titles/{kind}/{id}` | a page for one title: its poster, facts, text and status; **keep**, or **let go**, which asks first and is a danger button; then *more open titles* and, where there are any, *also kept* |
+| `kept` | `page` (icon `list-video`) | `list` | `GET /api/apps/kept` | **kept**: what the person kept, latest first, each row with a status, a time, a progress while its copy is on its way, and **let go** in its menu; its empty sentence where there is none |
+| `title` | `detail` | `detail` | `GET /api/apps/titles/{kind}/{id}` | a page for one title: its poster, facts, text, status and progress; **keep**, or **let go**, which asks first and is a danger button; then *more open titles* and, where there are any, *also kept* |
 
 The actions are POSTs: **keep**, `POST /api/apps/kept` with `{"id": 3}`, and
 **let go**, `POST /api/apps/kept/{id}/remove`. Each answers the title, whose
@@ -138,6 +138,39 @@ name its toast says: *Kept Sintel*.
 A platform before version 2 never reads the descriptor of version 2: it
 reads the one of version 1 beside it, which declares nothing for the apps,
 and installs the addon as before.
+
+### A progress, in every state
+
+A list's row and a page for one thing can show how far something on its way
+is: a progress (change 19.C21 of chapter 19). The sample declares one on the
+row of **kept** and on the page of a title (`progress()` in
+`internal/api/contributions.go`). It fetches nothing: keeping a title starts a
+copy of it, which the sample plays from the moment it was kept, each title in
+one of the states chapter 19 lists (`internal/api/progress.go`). To see them
+all, keep these titles on their pages and open **kept**:
+
+| Keep | State | The row's status | The progress the sample answers |
+|---|---|---|---|
+| Sintel | a share known | on its way | the share, the bytes done of 2.2 GB, 12 MB/s and the seconds left; ready about 3 minutes on |
+| Big Buck Bunny | a share not known | on its way | the bytes done and the speed, no share and no total; ready 5 minutes on |
+| Elephants Dream | stalled | waiting | 62% of 1.6 GB, no speed and no time left, *waiting for a source* |
+| Tears of Steel | failed | failed | 38% of 2.1 GB, *the copy broke off* |
+| Pioneer One | a show partly there | on its way | 3 of 6 episodes, one more every 2 minutes; ready 6 minutes on |
+| Agent 327, HERO or Spring | nothing on its way | kept | none |
+
+The step is the row's status, in the sample's words (`step`: `COMING`,
+`WAITING`, `FAILED`, `READY`), and the progress's state, active, waiting or
+failed, is named by the same value. Once a copy is ready the answer has no
+`progress`, and the bar goes. Stalled and failed stay as they are, for as long
+as one likes to record them. **let go** and **keep** again play a title's copy
+from the start. The clock is the one the sample runs on, the same for every
+person; what one person kept is theirs alone.
+
+The answer's numbers are bytes, bytes a second and seconds, and a share from
+0 to 100; a value the sample doesn't know is missing, never 0. portal-api
+passes them on as numbers, and the app writes the value line in the person's
+language: "62% · 1.4 of 2.2 GB · 12 MB/s · about 4 minutes left". A portal-api
+without 19.C21 drops the progress and shows the rest as before.
 
 ## Try it against a running instance
 
@@ -199,7 +232,8 @@ cd web && npm run build && go build .  # bake the console into the binary
 that the manifest's `ui` section is installable, the pass's check, and what
 the addon adds to the apps: every call it declares takes the pass, every read
 answers what its template names, and the section has every slot and template
-within the limits of schema 1.
+within the limits of schema 1; and each title kept plays its state of a
+progress at the time the test sets (`progress_19c21_test.go`).
 
 ## Honest status
 
@@ -211,6 +245,7 @@ within the limits of schema 1.
 | A notice to someone else, or later | not here — it takes a service account, which this addon does not hold |
 | The pass checked on a read for the apps | ✅ — on every route under `/api/apps/` |
 | What it adds to the apps: a group in search, two sections on a title's page, two pages and a page for one thing | ✅ declared and served — portal-api reads it from the first release after `v0.6.5`; no app draws it yet |
+| A progress on the list's row and the title's page, in every state chapter 19 lists | ✅ declared and served — portal-api takes it from its first release with 19.C21; no app draws it yet |
 | Events on the bus | none — this addon emits nothing, and its descriptor says so |
 
 ## License

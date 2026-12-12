@@ -17,8 +17,10 @@ package api
 //	about     title.section  facts   what the sample knows of a library title
 //	more      title.section  cards   the sample's other titles
 //	discover  page           rows    two rows: films from the page's read, a series from its own
-//	kept      page           list    what the person kept, with an action in each row's menu
-//	title     detail         detail  one title, with the actions keep and let go
+//	kept      page           list    what the person kept, with an action in each row's menu,
+//	                                 and a progress while its copy is on its way
+//	title     detail         detail  one title, with the actions keep and let go, and the
+//	                                 same progress
 //
 // Every word here is the addon's own and the apps show it as written:
 // headings, badges, statuses, labels, questions and toasts.
@@ -70,6 +72,7 @@ type appsShow struct {
 	Picture  string           `json:"picture,omitempty"`
 	Text     string           `json:"text,omitempty"`
 	Status   *appsStatus      `json:"status,omitempty"`
+	Progress *appsProgress    `json:"progress,omitempty"`
 	Actions  []appsAction     `json:"actions,omitempty"`
 	Sections []appsCardsGroup `json:"sections,omitempty"`
 }
@@ -116,14 +119,40 @@ type appsRow struct {
 }
 
 type appsItem struct {
-	Title   string       `json:"title"`
-	Line    string       `json:"line,omitempty"`
-	Picture string       `json:"picture,omitempty"`
-	Note    string       `json:"note,omitempty"`
-	Status  *appsStatus  `json:"status,omitempty"`
-	Time    string       `json:"time,omitempty"`
-	Open    *appsOpen    `json:"open,omitempty"`
-	Actions []appsAction `json:"actions,omitempty"`
+	Title    string        `json:"title"`
+	Line     string        `json:"line,omitempty"`
+	Picture  string        `json:"picture,omitempty"`
+	Note     string        `json:"note,omitempty"`
+	Status   *appsStatus   `json:"status,omitempty"`
+	Time     string        `json:"time,omitempty"`
+	Progress *appsProgress `json:"progress,omitempty"`
+	Open     *appsOpen     `json:"open,omitempty"`
+	Actions  []appsAction  `json:"actions,omitempty"`
+}
+
+// appsProgress is how far something on its way is, on a list's row or a page
+// for one thing (19.C21): the paths in the answer to its numbers, the
+// addon's words after them, its state and where it shows.
+type appsProgress struct {
+	Share    string             `json:"share,omitempty"`
+	Done     string             `json:"done,omitempty"`
+	Total    string             `json:"total,omitempty"`
+	Episodes *appsEpisodes      `json:"episodes,omitempty"`
+	Speed    string             `json:"speed,omitempty"`
+	Left     string             `json:"left,omitempty"`
+	Text     string             `json:"text,omitempty"`
+	State    *appsProgressState `json:"state,omitempty"`
+	When     *appsWhen          `json:"when,omitempty"`
+}
+
+type appsEpisodes struct {
+	Done string `json:"done"`
+	Of   string `json:"of"`
+}
+
+type appsProgressState struct {
+	Text   string            `json:"text"`
+	States map[string]string `json:"states"`
 }
 
 // appsCardsGroup is a section of cards on a page for one thing.
@@ -183,17 +212,28 @@ func appsSectionDoc() *appsSection {
 		return &appsOpen{Item: "{libraryId}",
 			Else: &appsOpen{Key: "title", With: map[string]string{"kind": "{kind}", "id": "{id}"}}}
 	}
-	// A title the person kept says so: in a badge on its card, in a status on
-	// its page and in its row.
+	// A title the person kept says so: in a badge on its card. Its page and
+	// its row say where its copy stands, and how far it is while it is on its
+	// way (progress.go): every state of a progress chapter 19 lists.
 	card := func() *appsCard {
 		return &appsCard{Title: "{title}", Line: "{year}", Picture: "{poster}",
 			Badge: &appsBadge{Text: "{state}", Values: map[string]string{"KEPT": "kept"}, Tones: map[string]string{"KEPT": "green"}},
 			Open:  opens()}
 	}
 	kept := func() *appsStatus {
-		return &appsStatus{Text: "{state}", Values: map[string]string{"KEPT": "kept"}, States: map[string]string{"KEPT": "success"}}
+		return &appsStatus{Text: "{step}",
+			Values: map[string]string{stepComing: "on its way", stepWaiting: "waiting", stepFailed: "failed", stepReady: "kept"},
+			States: map[string]string{stepComing: "information", stepWaiting: "warning", stepFailed: "error", stepReady: "success"}}
 	}
 	yes := true
+	progress := func() *appsProgress {
+		return &appsProgress{Share: "progress.share", Done: "progress.done", Total: "progress.total",
+			Episodes: &appsEpisodes{Done: "progress.episodes", Of: "progress.of"},
+			Speed:    "progress.speed", Left: "progress.left", Text: "{progress.words}",
+			State: &appsProgressState{Text: "{step}",
+				States: map[string]string{stepComing: "active", stepWaiting: "waiting", stepFailed: "failed"}},
+			When: &appsWhen{Path: "progress", Set: &yes}}
+	}
 	kind := appsFact{Label: "kind", Text: "{kind}", Values: map[string]string{"movie": "film", "series": "series"}}
 	episodes := appsFact{Label: "episodes", Text: "{episodes}", When: &appsWhen{Path: "kind", Is: []any{"series"}}}
 	keep := appsAction{Key: "keep", Label: "keep", When: &appsWhen{Path: "canKeep", Is: []any{true}},
@@ -237,7 +277,7 @@ func appsSectionDoc() *appsSection {
 			Read: &appsRead{Path: "/api/apps/kept"},
 			Show: appsShow{Template: "list", Items: "titles", Empty: "Keep a title on its page, and it is listed here.",
 				Row: &appsItem{Title: "{title}", Line: "{year}", Picture: "{poster}", Note: "{about}",
-					Status: kept(), Time: "{keptAt}", Open: opens(), Actions: []appsAction{letGo}}}},
+					Status: kept(), Time: "{keptAt}", Progress: progress(), Open: opens(), Actions: []appsAction{letGo}}}},
 		{Key: "title", Slot: "detail",
 			Params: []appsValue{
 				{Name: "kind", In: "path", Values: map[string]string{"movie": "movie", "series": "tv"}},
@@ -245,7 +285,7 @@ func appsSectionDoc() *appsSection {
 			Read: &appsRead{Path: "/api/apps/titles/{kind}/{id}"},
 			Show: appsShow{Template: "detail", Title: "{title}", Picture: "{poster}",
 				Facts: []appsFact{{Label: "year", Text: "{year}"}, kind, episodes},
-				Text:  "{about}", Status: kept(), Actions: []appsAction{keep, letGo},
+				Text:  "{about}", Status: kept(), Progress: progress(), Actions: []appsAction{keep, letGo},
 				Sections: []appsCardsGroup{
 					{Title: "more open titles", Items: "others", Card: card()},
 					{Title: "also kept", Items: "alsoKept", When: &appsWhen{Path: "alsoKept", Set: &yes}, Card: card()}}}},

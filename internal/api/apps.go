@@ -100,6 +100,10 @@ type titleRow struct {
 	// State is KEPT where the person kept it; keptAt when, in RFC 3339.
 	State  string `json:"state,omitempty"`
 	KeptAt string `json:"keptAt,omitempty"`
+	// Step is where the copy of a kept title stands, and Progress how far it
+	// is while it is on its way (progress.go).
+	Step     string        `json:"step,omitempty"`
+	Progress *copyProgress `json:"progress,omitempty"`
 	// CanKeep offers the action keep, where it is not kept yet.
 	CanKeep bool `json:"canKeep"`
 	// LibraryID is the catalog's id of the title, where the library holds it
@@ -192,6 +196,7 @@ func (me *person) row(t openTitle) titleRow {
 	}
 	if at, ok := me.kept[t.ID]; ok {
 		r.State, r.KeptAt, r.CanKeep = "KEPT", at.UTC().Format(time.RFC3339), false
+		r.Step, r.Progress = copyOf(t, at, me.seen)
 	}
 	return r
 }
